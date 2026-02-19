@@ -7,48 +7,68 @@ import {
   Body,
   Param,
   ParseUUIDPipe,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
-import { UnitService } from './unit.service';
+import { UnitService, CreateUnitDto, UpdateUnitDto } from './unit.service';
+import { TenantService } from '../tenant/tenant.service';
+import { TenantContextService } from '../tenant/tenant-context.service';
 
-@Controller('units')
+@Controller('api/tenants/:tenantSlug/units')
 export class UnitController {
-  constructor(private unitService: UnitService) {}
+  constructor(
+    private unitService: UnitService,
+    private tenantService: TenantService,
+    private tenantContext: TenantContextService,
+  ) {}
 
+  // Get all units for a tenant
   @Get()
-  findAll() {
+  async findAll(@Param('tenantSlug') tenantSlug: string) {
+    // Resolve tenant by slug and set context
+    const tenant = await this.tenantService.resolveBySlug(tenantSlug);
     return this.unitService.findAll();
   }
 
+  // Get a single unit by ID
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
+  async findOne(
+    @Param('tenantSlug') tenantSlug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.tenantService.resolveBySlug(tenantSlug);
     return this.unitService.findOne(id);
   }
 
+  // Create a new unit
   @Post()
-  create(@Body() data: {
-    name: string;
-    address?: string;
-    timezone?: string;
-    active?: boolean;
-  }) {
+  async create(
+    @Param('tenantSlug') tenantSlug: string,
+    @Body() data: CreateUnitDto,
+  ) {
+    await this.tenantService.resolveBySlug(tenantSlug);
     return this.unitService.create(data);
   }
 
+  // Update an existing unit
   @Put(':id')
-  update(
+  async update(
+    @Param('tenantSlug') tenantSlug: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() data: {
-      name?: string;
-      address?: string;
-      timezone?: string;
-      active?: boolean;
-    },
+    @Body() data: UpdateUnitDto,
   ) {
+    await this.tenantService.resolveBySlug(tenantSlug);
     return this.unitService.update(id, data);
   }
 
+  // Delete a unit
   @Delete(':id')
-  delete(@Param('id', ParseUUIDPipe) id: string) {
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async delete(
+    @Param('tenantSlug') tenantSlug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.tenantService.resolveBySlug(tenantSlug);
     return this.unitService.delete(id);
   }
 }

@@ -1,8 +1,32 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Unit } from '../../entities/unit.entity';
 import { TenantContextService } from '../tenant/tenant-context.service';
+
+export interface CreateUnitDto {
+  name: string;
+  slug: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  phone?: string;
+  email?: string;
+  timezone?: string;
+}
+
+export interface UpdateUnitDto {
+  name?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  phone?: string;
+  email?: string;
+  timezone?: string;
+  isActive?: boolean;
+}
 
 @Injectable()
 export class UnitService {
@@ -27,18 +51,33 @@ export class UnitService {
     });
   }
 
-  async create(data: Partial<Unit>): Promise<Unit> {
+  async findBySlug(slug: string): Promise<Unit | null> {
     const tenantId = this.tenantContext.requireTenantId();
-    const unit = this.unitRepo.create({ ...data, tenantId });
+    return this.unitRepo.findOne({
+      where: { slug, tenantId },
+    });
+  }
+
+  async create(data: CreateUnitDto): Promise<Unit> {
+    const tenantId = this.tenantContext.requireTenantId();
+
+    // Check if slug already exists for this tenant
+    const existingUnit = await this.unitRepo.findOne({
+      where: { slug: data.slug, tenantId },
+    });
+
+    if (existingUnit) {
+      throw new ConflictException('Unit with this slug already exists');
+    }
+
+    const unit = this.unitRepo.create({
+      ...data,
+      tenantId,
+    });
     return this.unitRepo.save(unit);
   }
 
-  async update(id: string, data: {
-    name?: string;
-    address?: string;
-    timezone?: string;
-    active?: boolean;
-  }): Promise<Unit | null> {
+  async update(id: string, data: UpdateUnitDto): Promise<Unit | null> {
     const tenantId = this.tenantContext.requireTenantId();
     await this.unitRepo.update({ id, tenantId }, data);
     return this.findOne(id);

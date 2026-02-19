@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
   const page = Math.max(1, Number(searchParams.get('page')) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(searchParams.get('pageSize')) || 10));
   const search = (searchParams.get('search') ?? searchParams.get('query') ?? '').trim();
+  const statusFilter = searchParams.get('status'); // 'active', 'inactive', ou null
 
   try {
     const admin = createAdminClient();
@@ -37,6 +38,13 @@ export async function GET(request: NextRequest) {
 
       if (search) {
         query = query.or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
+      }
+
+      // Filter by status
+      if (statusFilter === 'active') {
+        query = query.eq('status', true);
+      } else if (statusFilter === 'inactive') {
+        query = query.eq('status', false);
       }
 
       const { data: rows, error, count } = await query;
@@ -74,7 +82,7 @@ export async function GET(request: NextRequest) {
     let query = admin
       .from('master_security_user')
       .select(
-        'id, auth_user_id, full_name, email, phone, cpf, is_active, created_at, ref_security_user_role(code)',
+        'id, auth_user_id, full_name, email, phone, cpf, is_active, created_at, first_access_at, last_access_at, ref_security_user_role(code)',
         { count: 'exact' }
       )
       .eq('id_tenant', profile.id_tenant)
@@ -83,6 +91,13 @@ export async function GET(request: NextRequest) {
 
     if (search) {
       query = query.or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
+    }
+
+    // Filter by status
+    if (statusFilter === 'active') {
+      query = query.eq('is_active', true);
+    } else if (statusFilter === 'inactive') {
+      query = query.eq('is_active', false);
     }
 
     const { data: rows, error, count } = await query;
@@ -116,6 +131,8 @@ export async function GET(request: NextRequest) {
         role: roleRow?.code ?? 'VIEWER',
         status: r.is_active ?? true,
         created_at: r.created_at,
+        first_access_at: r.first_access_at,
+        last_access_at: r.last_access_at,
         last_sign_in_at: lastSignInMap[r.auth_user_id ?? ''] ?? null,
       };
     });
