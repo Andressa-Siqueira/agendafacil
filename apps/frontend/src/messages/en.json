@@ -1,0 +1,21 @@
+{
+  "app": {
+    "name": "Agenda Fácil",
+    "description": "Self-scheduling for public services"
+  },
+  "auth": {
+    "login": "Sign in",
+    "logout": "Sign out",
+    "email": "Email",
+    "password": "Password",
+    "forgotPassword": "Forgot your password?",
+    "invalidCredentials": "Invalid email or password"
+  },
+  "admin": {
+    "dashboard": "Dashboard",
+    "users": "Users",
+    "units": "Unit Registration",
+    "bookings": "Bookings",
+    "settings": "Settings"
+  }
+}

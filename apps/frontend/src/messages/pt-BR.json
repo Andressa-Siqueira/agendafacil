@@ -1,0 +1,21 @@
+{
+  "app": {
+    "name": "Agenda Fácil",
+    "description": "Auto-agendamento para serviços públicos"
+  },
+  "auth": {
+    "login": "Entrar",
+    "logout": "Sair",
+    "email": "E-mail",
+    "password": "Senha",
+    "forgotPassword": "Esqueceu sua senha?",
+    "invalidCredentials": "E-mail ou senha inválidos"
+  },
+  "admin": {
+    "dashboard": "Dashboard",
+    "users": "Usuários",
+    "units": "Cadastro de Unidade",
+    "bookings": "Acompanhamento",
+    "settings": "Configurações"
+  }
+}
