@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Settings,
   Users,
+  Store,
 } from 'lucide-react';
 
 const items: {
@@ -17,7 +18,7 @@ const items: {
 }[] = [
   { hrefSegment: '', label: 'Dashboard', icon: LayoutDashboard },
   { hrefSegment: 'users', label: 'Usuários', icon: Users },
-  { hrefSegment: 'units', label: 'Cadastro de Unidade', icon: Building2 },
+  { hrefSegment: 'tenants', label: 'Tenants', icon: Store },
   { hrefSegment: 'bookings', label: 'Acompanhamento', icon: ClipboardList },
   { hrefSegment: 'settings', label: 'Configurações', icon: Settings },
 ];

@@ -1,77 +1,124 @@
-import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
-import createIntlMiddleware from 'next-intl/middleware';
+import { NextResponse, type NextRequest } from 'next/server';
 
-const SUPPORTED_LOCALES = ['pt-BR', 'en'];
-const DEFAULT_LOCALE = 'pt-BR';
-
-/**
- * Middleware do next-intl para detecção e roteamento de locale.
- */
-const intlMiddleware = createIntlMiddleware({
-  locales: SUPPORTED_LOCALES,
-  defaultLocale: DEFAULT_LOCALE,
-});
-
-/**
- * Cria uma Promise que rejeita após o timeout especificado.
- */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(`Timeout after ${ms}ms`)), ms),
-    ),
-  ]);
-}
-
-/**
- * Middleware:
- * 1. Ignora arquivos estáticos e rotas de API
- * 2. Atualiza sessão Supabase (refresh de cookies)
- * 3. Delega roteamento de locale ao next-intl
- */
 export async function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const response = NextResponse.next({
+    request,
+  });
 
-  // Ignorar arquivos estáticos, _next e API routes
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach((cookie) => {
+            request.cookies.set(cookie.name, cookie.value);
+            response.cookies.set(cookie.name, cookie.value);
+          });
+        },
+      },
+    }
+  );
+
+  const pathname = request.nextUrl.pathname;
+  const validLocales = ['pt-BR', 'en'];
+  
+  // Parse path segments
+  const pathSegments = pathname.split('/').filter(Boolean);
+  
+  // Skip middleware for:
+  // - _next/static, _next/image, favicon.ico, etc.
+  // - API routes
+  // - auth callbacks
+  // - tenant routes (they have their own handling)
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/api') ||
     pathname.startsWith('/auth') ||
-    pathname.includes('.') // arquivos com extensão (favicon.ico, etc.)
+    pathname.includes('.')
   ) {
-    return NextResponse.next();
+    return response;
+  }
+  
+  // Determine route type:
+  // /pt-BR or /en - platform
+  // /pt-BR/{slug} - tenant (because {slug} is NOT a valid locale)
+  let tenantSlug: string | null = null;
+  let isPlatform = false;
+  let locale = 'pt-BR';
+  
+  if (pathSegments.length >= 1) {
+    const firstSegment = pathSegments[0];
+    
+    // Check if first segment is a locale (platform route)
+    if (validLocales.includes(firstSegment)) {
+      locale = firstSegment;
+      
+      // Check if there's a second segment
+      if (pathSegments.length >= 2) {
+        const secondSegment = pathSegments[1];
+        // If second segment is NOT a locale, it's a tenant route
+        if (!validLocales.includes(secondSegment)) {
+          tenantSlug = secondSegment;
+        }
+      } else {
+        // Only locale, no second segment - it's platform
+        isPlatform = true;
+      }
+    }
   }
 
-  // Atualizar sessão Supabase (necessário para SSR)
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  // Criar response via intlMiddleware (gerencia locale)
-  const response = intlMiddleware(request);
-
-  if (supabaseUrl && supabaseAnonKey) {
+  // If we have a tenantSlug, validate it exists
+  if (tenantSlug) {
     try {
-      const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
-        cookies: {
-          getAll() {
-            return request.cookies.getAll();
-          },
-          setAll(cookiesToSet) {
-            cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-            cookiesToSet.forEach(({ name, value, options }) =>
-              response.cookies.set(name, value, options),
-            );
-          },
-        },
-      });
-
-      // Refresh da sessão com timeout de 3 segundos para não travar o middleware
-      await withTimeout(supabase.auth.getUser(), 3000);
-    } catch {
-      // Ignora erros de timeout ou falha na conexão com Supabase.
-      // A sessão será atualizada na próxima requisição bem-sucedida.
+      const { data: tenantData, error } = await supabase
+        .from('master_tenant')
+        .select('*')
+        .eq('slug', tenantSlug)
+        .eq('is_active', true)
+        .single();
+      
+      if (!error && tenantData) {
+        // Store tenant info in headers and cookies for client access
+        response.headers.set('x-tenant-id', String(tenantData.id));
+        response.headers.set('x-tenant-slug', tenantData.slug);
+        response.headers.set('x-tenant-name', tenantData.name);
+        response.headers.set('x-tenant-locale', tenantData.default_locale);
+        response.headers.set('x-tenant-timezone', tenantData.timezone);
+        response.headers.set('x-is-platform', 'false');
+        response.headers.set('x-is-tenant', 'true');
+        
+        // Also set cookies for client-side access
+        response.cookies.set('tenant_id', String(tenantData.id), { path: '/' });
+        response.cookies.set('tenant_slug', tenantData.slug, { path: '/' });
+      }
+    } catch (error) {
+      console.error('Error validating tenant in middleware:', error);
+    }
+  } else if (isPlatform) {
+    // Platform route - get platform tenant info
+    try {
+      const { data: platformData } = await supabase
+        .from('master_tenant')
+        .select('*')
+        .eq('is_platform', true)
+        .single();
+      
+      if (platformData) {
+        response.headers.set('x-tenant-id', String(platformData.id));
+        response.headers.set('x-tenant-slug', '');
+        response.headers.set('x-tenant-name', platformData.name);
+        response.headers.set('x-tenant-locale', platformData.default_locale);
+        response.headers.set('x-tenant-timezone', platformData.timezone);
+        response.headers.set('x-is-platform', 'true');
+        response.headers.set('x-is-tenant', 'false');
+      }
+    } catch (error) {
+      console.error('Error getting platform tenant:', error);
     }
   }
 
@@ -80,12 +127,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    /*
-     * Corresponde a todos os caminhos exceto:
-     * - _next/static (arquivos estáticos)
-     * - _next/image (otimização de imagens)
-     * - favicon.ico
-     */
-    '/((?!_next/static|_next/image|favicon.ico).*)',
+    '/((?!_next/static|_next/image|favicon.ico|.*\\..*$).*)',
   ],
 };
