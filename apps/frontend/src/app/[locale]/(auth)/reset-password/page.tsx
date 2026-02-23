@@ -26,8 +26,15 @@ function ResetPasswordContent() {
   useEffect(() => {
     const code = searchParams.get('code');
     const errorParam = searchParams.get('error');
+    const errorDescription = searchParams.get('error_description');
 
     if (errorParam) {
+      // Show user-friendly error message
+      if (errorParam === 'access_denied' || errorParam === 'otp_expired') {
+        setError('Link expirado ou já utilizado. Solicite um novo link de recuperação.');
+      } else {
+        setError(errorDescription || 'Link inválido.');
+      }
       setState('invalid');
       return;
     }

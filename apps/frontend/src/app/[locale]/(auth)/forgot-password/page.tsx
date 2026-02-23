@@ -22,10 +22,13 @@ export default function ForgotPasswordPage() {
     setSuccess(false);
     setLoading(true);
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? (typeof window !== 'undefined' ? window.location.origin : '');
-    const redirectTo = `${appUrl}/${locale}/reset-password`;
+    // Use window.location.origin for client-side redirect to ensure correct URL
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const redirectTo = `${origin}/${locale}/reset-password`;
 
-    const { error: authError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+    const { error: authError } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo,
+    });
 
     setLoading(false);
 
