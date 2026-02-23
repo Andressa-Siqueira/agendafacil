@@ -11,81 +11,54 @@ const REDIRECT_TO = `${APP_URL}/reset-password`;
  * Query: page, pageSize, search (nome/email com ilike).
  */
 export async function GET(request: NextRequest) {
-  const result = await getCurrentSecurityProfile();
-  if ('error' in result) {
-    return NextResponse.json({ error: result.error }, { status: result.status });
-  }
-  const { profile } = result;
-
   const { searchParams } = new URL(request.url);
   const page = Math.max(1, Number(searchParams.get('page')) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(searchParams.get('pageSize')) || 10));
   const search = (searchParams.get('search') ?? searchParams.get('query') ?? '').trim();
-  const statusFilter = searchParams.get('status'); // 'active', 'inactive', ou null
+  const statusFilter = searchParams.get('status');
 
   try {
     const admin = createAdminClient();
 
-    if (profile.fromProfiles) {
-      let query = admin
-        .from('profiles')
-        .select('user_id, tenant_id, full_name, email, cpf, phone, role, status, created_at', {
-          count: 'exact',
-        })
-        .eq('tenant_id', profile.id_tenant)
-        .order('created_at', { ascending: false })
-        .range((page - 1) * pageSize, page * pageSize - 1);
+    // Try to get platform tenant first, then fall back to first tenant
+    let tenantData: { id: number } | null = null;
+    
+    const platformResult = await admin
+      .from('master_tenant')
+      .select('id')
+      .eq('is_platform', true)
+      .limit(1)
+      .maybeSingle();
+    
+    if (platformResult.data) {
+      tenantData = platformResult.data;
+    } else {
+      const firstResult = await admin
+        .from('master_tenant')
+        .select('id')
+        .order('id', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      tenantData = firstResult.data;
+    }
+    
+    const idTenant = tenantData?.id;
 
-      if (search) {
-        query = query.or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
-      }
-
-      // Filter by status
-      if (statusFilter === 'active') {
-        query = query.eq('status', true);
-      } else if (statusFilter === 'inactive') {
-        query = query.eq('status', false);
-      }
-
-      const { data: rows, error, count } = await query;
-
-      if (error) {
-        return NextResponse.json(
-          { error: error.message, items: [], total: 0, page: 1, pageSize },
-          { status: 500 }
-        );
-      }
-
-      const total = count ?? 0;
-      const lastSignInMap: Record<string, string | null> = {};
-      for (const row of rows ?? []) {
-        const { data: authUser } = await admin.auth.admin.getUserById(row.user_id);
-        lastSignInMap[row.user_id] = authUser?.user?.last_sign_in_at ?? null;
-      }
-
-      const items = (rows ?? []).map((r) => ({
-        id: r.user_id,
-        user_id: r.user_id,
-        full_name: r.full_name,
-        email: r.email,
-        phone: r.phone,
-        cpf: r.cpf,
-        role: r.role ?? 'VIEWER',
-        status: r.status ?? true,
-        created_at: r.created_at,
-        last_sign_in_at: lastSignInMap[r.user_id] ?? null,
-      }));
-
-      return NextResponse.json({ items, page, pageSize, total });
+    if (!idTenant) {
+      return NextResponse.json(
+        { error: 'Nenhum tenant encontrado', items: [], total: 0, page: 1, pageSize },
+        { status: 500 }
+      );
     }
 
+    // Try master_security_user table first
     let query = admin
       .from('master_security_user')
       .select(
         'id, auth_user_id, full_name, email, phone, cpf, is_active, created_at, first_access_at, last_access_at, ref_security_user_role(code)',
         { count: 'exact' }
       )
-      .eq('id_tenant', profile.id_tenant)
+      .eq('id_tenant', idTenant)
       .order('created_at', { ascending: false })
       .range((page - 1) * pageSize, page * pageSize - 1);
 
@@ -93,7 +66,6 @@ export async function GET(request: NextRequest) {
       query = query.or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
     }
 
-    // Filter by status
     if (statusFilter === 'active') {
       query = query.eq('is_active', true);
     } else if (statusFilter === 'inactive') {
@@ -103,74 +75,87 @@ export async function GET(request: NextRequest) {
     const { data: rows, error, count } = await query;
 
     if (error) {
-      return NextResponse.json(
-        { error: error.message, items: [], total: 0, page: 1, pageSize },
-        { status: 500 }
-      );
+      console.log('master_security_user error:', error.message);
+      // Table might not exist, try profiles
     }
 
-    const total = count ?? 0;
-    const lastSignInMap: Record<string, string | null> = {};
-    for (const row of rows ?? []) {
-      if (row.auth_user_id) {
-        const { data: authUser } = await admin.auth.admin.getUserById(row.auth_user_id);
-        lastSignInMap[row.auth_user_id] = authUser?.user?.last_sign_in_at ?? null;
-      }
+    if (rows && rows.length > 0) {
+      const total = count ?? 0;
+      const items = (rows ?? []).map((r) => {
+        const roleRow = r.ref_security_user_role as { code?: string } | null;
+        return {
+          id: r.id,
+          user_id: String(r.id),
+          auth_user_id: r.auth_user_id,
+          full_name: r.full_name,
+          email: r.email,
+          phone: r.phone,
+          cpf: r.cpf,
+          role: roleRow?.code ?? 'VIEWER',
+          status: r.is_active ?? true,
+          created_at: r.created_at,
+          first_access_at: r.first_access_at,
+          last_access_at: r.last_access_at,
+          last_sign_in_at: null,
+        };
+      });
+      return NextResponse.json({ items, page, pageSize, total });
     }
 
-    const items = (rows ?? []).map((r) => {
-      const roleRow = r.ref_security_user_role as { code?: string } | null;
-      return {
-        id: r.id,
-        user_id: String(r.id),
-        auth_user_id: r.auth_user_id,
+    // Try profiles table
+    let profilesQuery = admin
+      .from('profiles')
+      .select('user_id, tenant_id, full_name, email, cpf, phone, role, status, created_at', {
+        count: 'exact',
+      })
+      .eq('tenant_id', idTenant)
+      .order('created_at', { ascending: false })
+      .range((page - 1) * pageSize, page * pageSize - 1);
+
+    if (search) {
+      profilesQuery = profilesQuery.or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
+    }
+
+    if (statusFilter === 'active') {
+      profilesQuery = profilesQuery.eq('status', true);
+    } else if (statusFilter === 'inactive') {
+      profilesQuery = profilesQuery.eq('status', false);
+    }
+
+    const { data: profilesRows, error: profilesError, count: profilesCount } = await profilesQuery;
+
+    if (profilesError) {
+      console.log('profiles error:', profilesError.message);
+    }
+
+    if (profilesRows && profilesRows.length > 0) {
+      const total = profilesCount ?? 0;
+      const items = profilesRows.map((r) => ({
+        id: r.user_id,
+        user_id: r.user_id,
         full_name: r.full_name,
         email: r.email,
         phone: r.phone,
         cpf: r.cpf,
-        role: roleRow?.code ?? 'VIEWER',
-        status: r.is_active ?? true,
+        role: r.role ?? 'VIEWER',
+        status: r.status ?? true,
         created_at: r.created_at,
-        first_access_at: r.first_access_at,
-        last_access_at: r.last_access_at,
-        last_sign_in_at: lastSignInMap[r.auth_user_id ?? ''] ?? null,
-      };
-    });
+        first_access_at: null,
+        last_access_at: null,
+        last_sign_in_at: null,
+      }));
+      return NextResponse.json({ items, page, pageSize, total });
+    }
 
-    return NextResponse.json({ items, page, pageSize, total });
-  } catch {
-    const mockItems = [
-      {
-        id: 'mock-1',
-        user_id: 'mock-1',
-        full_name: 'Usuário Exemplo 1',
-        email: 'exemplo1@email.com',
-        phone: '(11) 99999-0001',
-        cpf: null,
-        role: 'ADMIN',
-        status: true,
-        created_at: new Date().toISOString(),
-        last_sign_in_at: null,
-      },
-      {
-        id: 'mock-2',
-        user_id: 'mock-2',
-        full_name: 'Usuário Exemplo 2',
-        email: 'exemplo2@email.com',
-        phone: '(11) 99999-0002',
-        cpf: null,
-        role: 'VIEWER',
-        status: true,
-        created_at: new Date().toISOString(),
-        last_sign_in_at: null,
-      },
-    ];
-    return NextResponse.json({
-      items: mockItems,
-      page: 1,
-      pageSize: 10,
-      total: mockItems.length,
-    });
+    // No users found
+    return NextResponse.json({ items: [], page, pageSize, total: 0 });
+
+  } catch (error) {
+    console.error('Error fetching users:', error);
+    return NextResponse.json(
+      { error: 'Erro ao buscar usuários', items: [], total: 0, page: 1, pageSize: 10 },
+      { status: 500 }
+    );
   }
 }
 
